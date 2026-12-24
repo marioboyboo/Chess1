@@ -1,0 +1,1196 @@
+<!DOCTYPE html>
+<html lang="en" class="dark">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Obsidian Chess — Play vs AI</title>
+  <!-- Tailwind CSS -->
+  <script src="https://cdn.tailwindcss.com"></script>
+  <!-- chess.js 0.10.3 -->
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/chess.js/0.10.3/chess.min.js"></script>
+  <!-- Google Fonts: Inter -->
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&family=JetBrains+Mono:wght@400;500&display=swap" rel="stylesheet" />
+
+  <script>
+    tailwind.config = {
+      darkMode: 'class',
+      theme: {
+        extend: {
+          fontFamily: {
+            sans: ['Inter', 'system-ui', 'sans-serif'],
+            mono: ['JetBrains Mono', 'monospace'],
+          },
+          colors: {
+            board: {
+              light: '#e8edf2',
+              dark: '#5b8a72',
+              selected: '#f6d55c',
+              last: 'rgba(246, 213, 92, 0.42)',
+              check: '#ef4444',
+            }
+          }
+        }
+      }
+    };
+  </script>
+
+  <style>
+    * { box-sizing: border-box; }
+    body {
+      background: radial-gradient(circle at 20% 20%, #1e293b 0%, #0f172a 55%, #090d16 100%);
+      color: #f1f5f9;
+      min-height: 100vh;
+      overflow-x: hidden;
+    }
+
+    /* Chessboard grid */
+    .chessboard {
+      display: grid;
+      grid-template-columns: repeat(8, 1fr);
+      grid-template-rows: repeat(8, 1fr);
+      aspect-ratio: 1 / 1;
+      width: 100%;
+      max-width: min(88vw, 600px);
+      border-radius: 12px;
+      overflow: hidden;
+      box-shadow: 0 25px 50px -12px rgba(0, 0, 0, 0.65), 0 0 0 4px rgba(255, 255, 255, 0.06);
+      user-select: none;
+      -webkit-user-select: none;
+      touch-action: manipulation;
+    }
+
+    .square {
+      position: relative;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      cursor: pointer;
+      transition: background-color 0.12s ease;
+    }
+
+    .square.light { background-color: #eaefee; }
+    .square.dark { background-color: #4d7c66; }
+
+    .square.last-move.light { background-color: #f2e59b; }
+    .square.last-move.dark { background-color: #b5be5d; }
+
+    .square.selected.light { background-color: #f7dc6f; }
+    .square.selected.dark { background-color: #d4b84a; }
+
+    .square.in-check {
+      background: radial-gradient(circle, #ff4d4d 0%, #dc2626 65%, #7f1d1d 100%) !important;
+    }
+
+    .legal-dot {
+      position: absolute;
+      width: 28%;
+      height: 28%;
+      border-radius: 9999px;
+      background-color: rgba(15, 23, 42, 0.28);
+      pointer-events: none;
+    }
+
+    .legal-ring {
+      position: absolute;
+      width: 88%;
+      height: 88%;
+      border-radius: 9999px;
+      border: 5px solid rgba(15, 23, 42, 0.26);
+      pointer-events: none;
+    }
+
+    .piece-svg {
+      width: 84%;
+      height: 84%;
+      pointer-events: none;
+      filter: drop-shadow(0 3px 3px rgba(0, 0, 0, 0.28));
+      transition: transform 0.12s ease;
+    }
+
+    .square:hover .piece-svg {
+      transform: scale(1.04);
+    }
+
+    .coord-rank {
+      position: absolute;
+      top: 3px;
+      left: 5px;
+      font-size: 0.65rem;
+      font-weight: 700;
+      line-height: 1;
+      pointer-events: none;
+      opacity: 0.72;
+    }
+
+    .coord-file {
+      position: absolute;
+      bottom: 3px;
+      right: 5px;
+      font-size: 0.65rem;
+      font-weight: 700;
+      line-height: 1;
+      pointer-events: none;
+      opacity: 0.72;
+    }
+
+    .square.light .coord-rank, .square.light .coord-file { color: #3d6352; }
+    .square.dark .coord-rank, .square.dark .coord-file { color: #eaefee; }
+
+    /* Custom scrollbar for move list */
+    .custom-scroll::-webkit-scrollbar { width: 6px; }
+    .custom-scroll::-webkit-scrollbar-track { background: rgba(15, 23, 42, 0.4); border-radius: 4px; }
+    .custom-scroll::-webkit-scrollbar-thumb { background: rgba(148, 163, 184, 0.35); border-radius: 4px; }
+    .custom-scroll::-webkit-scrollbar-thumb:hover { background: rgba(148, 163, 184, 0.55); }
+
+    @keyframes pulse-dot {
+      0%, 100% { opacity: 1; transform: scale(1); }
+      50% { opacity: 0.5; transform: scale(0.9); }
+    }
+    .thinking-dot {
+      animation: pulse-dot 1s infinite ease-in-out;
+    }
+  </style>
+</head>
+<body class="font-sans antialiased">
+
+  <!-- Top Navigation Bar -->
+  <header class="w-full border-b border-slate-800/80 bg-slate-950/60 backdrop-blur-md sticky top-0 z-30">
+    <div class="max-w-7xl mx-auto px-4 sm:px-6 h-14 flex items-center justify-between">
+      <div class="flex items-center gap-3">
+        <div class="w-8 h-8 rounded-lg bg-emerald-600/20 border border-emerald-500/40 flex items-center justify-center text-emerald-400">
+          <!-- Knight Logo Icon -->
+          <svg class="w-5 h-5" viewBox="0 0 24 24" fill="currentColor">
+            <path d="M19 22H5v-2h14v2M17.16 8.26A6.96 6.96 0 0 0 18 5c0-1.11-.9-2-2-2h-1c-1.1 0-2.16.43-2.95 1.21L7.34 8.91C6.49 9.76 6 10.92 6 12.13V18h12v-5.5c0-1.6-.62-3.13-1.72-4.24h.88z"/>
+          </svg>
+        </div>
+        <div>
+          <h1 class="text-sm sm:text-base font-bold tracking-tight text-white">Obsidian Chess</h1>
+          <p class="text-[11px] text-slate-400 leading-none hidden sm:block">Modern Chess Arena</p>
+        </div>
+      </div>
+
+      <!-- Engine Status Pill -->
+      <div class="flex items-center gap-2 px-3 py-1.5 rounded-full bg-slate-900 border border-slate-700/70 text-xs font-medium">
+        <span id="engineStatusDot" class="w-2 h-2 rounded-full bg-amber-400"></span>
+        <span id="engineStatusText" class="text-slate-300">Built-in Engine Active</span>
+      </div>
+    </div>
+  </header>
+
+  <!-- Main Workspace -->
+  <main class="max-w-7xl mx-auto px-4 sm:px-6 py-6 lg:py-8">
+    <div class="grid grid-cols-1 lg:grid-cols-12 gap-6 lg:gap-8 items-start">
+
+      <!-- LEFT/CENTER: Chessboard Column -->
+      <section class="lg:col-span-7 xl:col-span-7 flex flex-col items-center">
+
+        <!-- Opponent Bar -->
+        <div class="w-full max-w-[600px] flex items-center justify-between mb-2.5 px-1">
+          <div class="flex items-center gap-2.5">
+            <div class="w-9 h-9 rounded-lg bg-slate-800 border border-slate-700 flex items-center justify-center text-slate-200 font-bold text-sm">
+              AI
+            </div>
+            <div>
+              <div class="flex items-center gap-2">
+                <span id="opponentName" class="text-sm font-semibold text-white">Computer — Level 1</span>
+                <span id="thinkingBadge" class="hidden inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-emerald-500/15 border border-emerald-500/30 text-[10px] font-semibold text-emerald-400">
+                  <span class="w-1.5 h-1.5 rounded-full bg-emerald-400 thinking-dot"></span>
+                  Thinking
+                </span>
+              </div>
+              <div id="capturedByTop" class="text-xs text-slate-400 min-h-[18px] tracking-wider"></div>
+            </div>
+          </div>
+          <div id="topMaterialAdv" class="text-xs font-mono font-semibold text-slate-400"></div>
+        </div>
+
+        <!-- Chessboard Container -->
+        <div id="board" class="chessboard" aria-label="Chessboard"></div>
+
+        <!-- Player Bar -->
+        <div class="w-full max-w-[600px] flex items-center justify-between mt-2.5 px-1">
+          <div class="flex items-center gap-2.5">
+            <div class="w-9 h-9 rounded-lg bg-emerald-600/20 border border-emerald-500/40 flex items-center justify-center text-emerald-300 font-bold text-sm">
+              YOU
+            </div>
+            <div>
+              <div class="text-sm font-semibold text-white">Player</div>
+              <div id="capturedByBottom" class="text-xs text-slate-400 min-h-[18px] tracking-wider"></div>
+            </div>
+          </div>
+          <div id="bottomMaterialAdv" class="text-xs font-mono font-semibold text-slate-400"></div>
+        </div>
+
+      </section>
+
+      <!-- RIGHT: Controls, Move History & Engine Panel -->
+      <aside class="lg:col-span-5 xl:col-span-5 flex flex-col gap-4">
+
+        <!-- Status Banner -->
+        <div id="statusBanner" class="rounded-xl bg-slate-900/90 border border-slate-700/70 p-4 flex items-center justify-between shadow-lg">
+          <div>
+            <div class="text-[11px] uppercase tracking-wider text-slate-400 font-semibold">Game Status</div>
+            <div id="gameStatus" class="text-base font-bold text-white mt-0.5">White to move</div>
+          </div>
+          <div id="turnIndicator" class="w-4 h-4 rounded-full bg-white border-2 border-slate-400 shadow"></div>
+        </div>
+
+        <!-- Game Controls Card -->
+        <div class="rounded-xl bg-slate-900/80 border border-slate-800 p-4 space-y-4 shadow-lg">
+          <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
+            <!-- Difficulty Selector (Clean, normal labels) -->
+            <div>
+              <label for="difficultySelect" class="block text-xs font-medium text-slate-400 mb-1.5">Difficulty Level</label>
+              <select id="difficultySelect" class="w-full rounded-lg bg-slate-950 border border-slate-700 text-slate-100 text-sm px-3 py-2 focus:outline-none focus:ring-2 focus:ring-emerald-500/60">
+                <option value="1">Level 1 — Beginner</option>
+                <option value="2">Level 2 — Easy</option>
+                <option value="3" selected>Level 3 — Medium</option>
+                <option value="4">Level 4 — Hard</option>
+                <option value="5">Level 5 — Grandmaster (Impossible)</option>
+              </select>
+            </div>
+
+            <!-- Play As Selector -->
+            <div>
+              <label class="block text-xs font-medium text-slate-400 mb-1.5">Play As</label>
+              <div class="grid grid-cols-2 gap-1.5 bg-slate-950 p-1 rounded-lg border border-slate-700">
+                <button id="playWhiteBtn" type="button" class="py-1.5 text-xs font-semibold rounded-md bg-emerald-600 text-white transition">White</button>
+                <button id="playBlackBtn" type="button" class="py-1.5 text-xs font-semibold rounded-md text-slate-300 hover:bg-slate-800 transition">Black</button>
+              </div>
+            </div>
+          </div>
+
+          <!-- Action Buttons -->
+          <div class="grid grid-cols-3 gap-2">
+            <button id="newGameBtn" type="button" class="px-3 py-2.5 rounded-lg bg-emerald-600 hover:bg-emerald-500 active:scale-[0.98] text-white text-xs sm:text-sm font-semibold transition shadow">
+              New Game
+            </button>
+            <button id="undoBtn" type="button" class="px-3 py-2.5 rounded-lg bg-slate-800 hover:bg-slate-700 active:scale-[0.98] border border-slate-700 text-slate-200 text-xs sm:text-sm font-semibold transition">
+              Undo
+            </button>
+            <button id="flipBtn" type="button" class="px-3 py-2.5 rounded-lg bg-slate-800 hover:bg-slate-700 active:scale-[0.98] border border-slate-700 text-slate-200 text-xs sm:text-sm font-semibold transition">
+              Flip Board
+            </button>
+          </div>
+        </div>
+
+        <!-- Move History Card -->
+        <div class="rounded-xl bg-slate-900/80 border border-slate-800 overflow-hidden shadow-lg">
+          <div class="px-4 py-2.5 border-b border-slate-800 flex items-center justify-between">
+            <h2 class="text-xs font-semibold uppercase tracking-wider text-slate-400">Move History</h2>
+            <span id="moveCount" class="text-[11px] font-mono text-slate-500">0 moves</span>
+          </div>
+          <div id="moveHistory" class="h-44 overflow-y-auto custom-scroll p-3 font-mono text-xs text-slate-300">
+            <div class="text-slate-500 italic text-center py-8">Make a move to begin the game</div>
+          </div>
+        </div>
+
+        <!-- Collapsible Engine Loader Panel -->
+        <div class="rounded-xl bg-slate-900/80 border border-slate-800 overflow-hidden shadow-lg">
+          <button id="toggleEnginePanelBtn" type="button" class="w-full px-4 py-3 flex items-center justify-between text-left hover:bg-slate-800/50 transition">
+            <div class="flex items-center gap-2">
+              <svg class="w-4 h-4 text-emerald-400" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
+                <path stroke-linecap="round" stroke-linejoin="round" d="M10.325 4.317c.426-1.756 2.924-1.756 3.35 0a1.724 1.724 0 002.573 1.066c1.543-.94 3.31.826 2.37 2.37a1.724 1.724 0 001.065 2.572c1.756.426 1.756 2.924 0 3.35a1.724 1.724 0 00-1.066 2.573c.94 1.543-.826 3.31-2.37 2.37a1.724 1.724 0 00-2.572 1.065c-.426 1.756-2.924 1.756-3.35 0a1.724 1.724 0 00-2.573-1.066c-1.543.94-3.31-.826-2.37-2.37a1.724 1.724 0 00-1.065-2.572c-1.756-.426-1.756-2.924 0-3.35a1.724 1.724 0 001.066-2.573c-.94-1.543.826-3.31 2.37-2.37.996.608 2.296.07 2.572-1.065z" />
+                <path stroke-linecap="round" stroke-linejoin="round" d="M15 12a3 3 0 11-6 0 3 3 0 016 0z" />
+              </svg>
+              <span class="text-xs font-semibold text-slate-200">Engine Settings (Stockfish 19)</span>
+            </div>
+            <svg id="enginePanelChevron" class="w-4 h-4 text-slate-400 transition-transform" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
+              <path stroke-linecap="round" stroke-linejoin="round" d="M19 9l-7 7-7-7" />
+            </svg>
+          </button>
+
+          <div id="enginePanelBody" class="hidden px-4 pb-4 pt-1 border-t border-slate-800 space-y-3">
+            <p class="text-[11px] text-slate-400 leading-relaxed">
+              Upload your local <code class="text-slate-200 font-mono">stockfish-19.js</code> (and optional <code class="text-slate-200 font-mono">.wasm</code>) to run the Web Worker engine directly in your browser. If omitted, the built-in JS engine handles all moves automatically.
+            </p>
+            <div class="space-y-2">
+              <label class="block text-[11px] font-medium text-slate-300">
+                Stockfish JS Worker (<span class="font-mono text-slate-400">stockfish-19.js</span>)
+                <input id="sfJsInput" type="file" accept=".js" class="mt-1 block w-full text-xs text-slate-400 file:mr-3 file:py-1.5 file:px-3 file:rounded-md file:border-0 file:text-xs file:font-semibold file:bg-slate-800 file:text-slate-200 hover:file:bg-slate-700 cursor-pointer" />
+              </label>
+              <label class="block text-[11px] font-medium text-slate-300">
+                Stockfish WASM (optional <span class="font-mono text-slate-400">stockfish-19.wasm</span>)
+                <input id="sfWasmInput" type="file" accept=".wasm" class="mt-1 block w-full text-xs text-slate-400 file:mr-3 file:py-1.5 file:px-3 file:rounded-md file:border-0 file:text-xs file:font-semibold file:bg-slate-800 file:text-slate-200 hover:file:bg-slate-700 cursor-pointer" />
+              </label>
+            </div>
+            <div class="flex items-center gap-2 pt-1">
+              <button id="loadEngineBtn" type="button" class="flex-1 py-1.5 px-3 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-semibold transition">
+                Load Engine
+              </button>
+              <button id="useBuiltinBtn" type="button" class="py-1.5 px-3 rounded-lg bg-slate-800 hover:bg-slate-700 border border-slate-700 text-slate-300 text-xs font-semibold transition">
+                Reset Built-in
+              </button>
+            </div>
+            <div id="engineLog" class="text-[11px] font-mono text-slate-400 bg-slate-950 rounded-md p-2 border border-slate-800 max-h-20 overflow-y-auto custom-scroll">
+              Status: Ready (using built-in JS engine)
+            </div>
+          </div>
+        </div>
+
+      </aside>
+    </div>
+  </main>
+
+  <!-- Promotion Modal -->
+  <div id="promotionModal" class="hidden fixed inset-0 z-50 bg-slate-950/75 backdrop-blur-sm flex items-center justify-center p-4">
+    <div class="bg-slate-900 border border-slate-700 rounded-2xl p-5 shadow-2xl max-w-xs w-full text-center">
+      <h3 class="text-sm font-bold text-white mb-3">Promote Pawn</h3>
+      <div id="promotionChoices" class="grid grid-cols-4 gap-2"></div>
+    </div>
+  </div>
+
+  <!-- Game Over Toast/Modal -->
+  <div id="gameOverModal" class="hidden fixed inset-0 z-50 bg-slate-950/70 backdrop-blur-sm flex items-center justify-center p-4">
+    <div class="bg-slate-900 border border-slate-700 rounded-2xl p-6 shadow-2xl max-w-sm w-full text-center space-y-4">
+      <div id="gameOverIcon" class="text-4xl">🏆</div>
+      <div>
+        <h3 id="gameOverTitle" class="text-xl font-extrabold text-white">Game Over</h3>
+        <p id="gameOverSubtitle" class="text-sm text-slate-400 mt-1"></p>
+      </div>
+      <div class="flex gap-2 justify-center pt-1">
+        <button id="modalNewGameBtn" type="button" class="px-5 py-2.5 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white text-sm font-semibold transition">
+          Play Again
+        </button>
+        <button id="modalCloseBtn" type="button" class="px-5 py-2.5 rounded-lg bg-slate-800 hover:bg-slate-700 border border-slate-700 text-slate-200 text-sm font-semibold transition">
+          Review Board
+        </button>
+      </div>
+    </div>
+  </div>
+
+  <script>
+    /*************************************************************************
+     * SVG CHESS PIECES (Crisp, high-contrast vector set)
+     *************************************************************************/
+    const PIECE_SVGS = {
+      wp: `<svg class="piece-svg" viewBox="0 0 45 45"><path d="M22.5 9c-2.21 0-4 1.79-4 4 0 .89.29 1.71.78 2.38C17.33 16.5 16 18.59 16 21c0 2.03.94 3.84 2.41 5.03-3 1.06-7.41 5.55-7.41 13.47h23c0-7.92-4.41-12.41-7.41-13.47 1.47-1.19 2.41-3 2.41-5.03 0-2.41-1.33-4.5-3.28-5.62.49-.67.78-1.49.78-2.38 0-2.21-1.79-4-4-4z" fill="#fff" stroke="#1e293b" stroke-width="1.8" stroke-linecap="round"/></svg>`,
+      wn: `<svg class="piece-svg" viewBox="0 0 45 45"><g fill="none" fill-rule="evenodd" stroke="#1e293b" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M 22,10 C 32.5,11 38.5,18 38,39 L 15,39 C 15,30 25,32.5 23,18" fill="#fff"/><path d="M 24,18 C 24.38,20.91 18.45,25.37 16,27 C 13,29 13.18,31.34 11,31 C 9.958,30.06 12.41,27.96 11,28 C 10,28 11.19,29.23 10,30 C 9,30 5.997,31 6,26 C 6,24 12,14 12,14 C 12,14 13.89,12.1 14,10.5 C 13.27,9.506 13.5,8.5 13.5,7.5 C 14.5,6.5 16.5,10 16.5,10 L 18.5,10 C 18.5,10 19.28,8.008 21,7 C 22,7 22,10 22,10" fill="#fff"/><circle cx="15" cy="15.5" r="1.2" fill="#1e293b"/></g></svg>`,
+      wb: `<svg class="piece-svg" viewBox="0 0 45 45"><g fill="none" fill-rule="evenodd" stroke="#1e293b" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><g fill="#fff"><path d="M9 36c3.39-.97 10.11.43 13.5-2 3.39 2.43 10.11 1.03 13.5 2 0 0 1.65.54 3 2-.68.97-1.65.99-3 .5-3.39-.97-10.11.46-13.5-1-3.39 1.46-10.11.03-13.5 1-1.354.49-2.323.47-3-.5 1.354-1.94 3-2 3-2z"/><path d="M15 32c2.5 2.5 12.5 2.5 15 0 .5-1.5 0-2 0-2 0-2.5-2.5-4-2.5-4 5.5-1.5 6-11.5-5-15.5-11 4-10.5 14-5 15.5 0 0-2.5 1.5-2.5 4 0 0-.5.5 0 2z"/><circle cx="22.5" cy="8" r="2.5"/></g><path d="M17.5 26h10M15 30h15m-7.5-14.5v5M20 18h5"/></g></svg>`,
+      wr: `<svg class="piece-svg" viewBox="0 0 45 45"><g fill="#fff" fill-rule="evenodd" stroke="#1e293b" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M9 39h27v-3H9v3zM12 36v-4h21v4H12zM11 14V9h4v2h5V9h5v2h5V9h4v5"/><path d="M34 14l-3 3H14l-3-3"/><path d="M31 17v12.5H14V17"/><path d="M31 29.5l1.5 2.5h-20l1.5-2.5"/><path d="M11 14h23" fill="none"/></g></svg>`,
+      wq: `<svg class="piece-svg" viewBox="0 0 45 45"><g fill="#fff" fill-rule="evenodd" stroke="#1e293b" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="6" cy="12" r="2"/><circle cx="14" cy="9" r="2"/><circle cx="22.5" cy="8" r="2"/><circle cx="31" cy="9" r="2"/><circle cx="39" cy="12" r="2"/><path d="M9 26c8.5-1.5 21-1.5 27 0l2-12-7 11V11l-5.5 13.5-3-15-3 15-5.5-14V25L7 14l2 12z"/><path d="M9 26c0 2 1.5 2 2.5 4 1 1.5 1 1 .5 3.5-1.5 1-1.5 2.5-1.5 2.5-1.5 1.5.5 2.5.5 2.5 6.5 1 16.5 1 23 0 0 0 1.5-1 0-2.5 0 0 .5-1.5-1-2.5-.5-2.5-.5-2 .5-3.5 1-2 2.5-2 2.5-4-8.5-1.5-18.5-1.5-27 0z"/><path d="M11.5 30c3.5-1 18.5-1 22 0M12 33.5c6-1 15-1 21 0" fill="none"/></g></svg>`,
+      wk: `<svg class="piece-svg" viewBox="0 0 45 45"><g fill="none" fill-rule="evenodd" stroke="#1e293b" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M22.5 11.63V6M20 8h5"/><path d="M22.5 25s4.5-7.5 3-10.5c0 0-1-2.5-3-2.5s-3 2.5-3 2.5c-1.5 3 3 10.5 3 10.5" fill="#fff"/><path d="M11.5 37c5.5 3.5 15.5 3.5 21 0v-7s9-4.5 6-10.5c-4-6.5-13.5-3.5-16 4V27v-3.5c-3.5-7.5-13-10.5-16-4-3 6 5 10 5 10V37z" fill="#fff"/><path d="M11.5 30c5.5-3 15.5-3 21 0M11.5 33.5c5.5-3 15.5-3 21 0M11.5 37c5.5-3 15.5-3 21 0"/></g></svg>`,
+      bp: `<svg class="piece-svg" viewBox="0 0 45 45"><path d="M22.5 9c-2.21 0-4 1.79-4 4 0 .89.29 1.71.78 2.38C17.33 16.5 16 18.59 16 21c0 2.03.94 3.84 2.41 5.03-3 1.06-7.41 5.55-7.41 13.47h23c0-7.92-4.41-12.41-7.41-13.47 1.47-1.19 2.41-3 2.41-5.03 0-2.41-1.33-4.5-3.28-5.62.49-.67.78-1.49.78-2.38 0-2.21-1.79-4-4-4z" fill="#1e293b" stroke="#0f172a" stroke-width="1.6" stroke-linecap="round"/></svg>`,
+      bn: `<svg class="piece-svg" viewBox="0 0 45 45"><g fill="none" fill-rule="evenodd" stroke="#0f172a" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M 22,10 C 32.5,11 38.5,18 38,39 L 15,39 C 15,30 25,32.5 23,18" fill="#1e293b"/><path d="M 24,18 C 24.38,20.91 18.45,25.37 16,27 C 13,29 13.18,31.34 11,31 C 9.958,30.06 12.41,27.96 11,28 C 10,28 11.19,29.23 10,30 C 9,30 5.997,31 6,26 C 6,24 12,14 12,14 C 12,14 13.89,12.1 14,10.5 C 13.27,9.506 13.5,8.5 13.5,7.5 C 14.5,6.5 16.5,10 16.5,10 L 18.5,10 C 18.5,10 19.28,8.008 21,7 C 22,7 22,10 22,10" fill="#1e293b"/><circle cx="15" cy="15.5" r="1.2" fill="#e2e8f0" stroke="none"/><path d="M 24.55,10.4 L 24.1,11.85 L 24.6,12 C 27.75,13 30.25,14.49 32.5,18.75 C 34.75,23.01 35.75,29.06 35.25,39 L 35.2,39.5 L 37.45,39.5 L 37.5,39 C 38,28.94 36.62,22.15 34.25,17.66 C 31.88,13.17 28.46,11.02 25.06,10.5 L 24.55,10.4 z" fill="#475569" stroke="none"/></g></svg>`,
+      bb: `<svg class="piece-svg" viewBox="0 0 45 45"><g fill="none" fill-rule="evenodd" stroke="#0f172a" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><g fill="#1e293b"><path d="M9 36c3.39-.97 10.11.43 13.5-2 3.39 2.43 10.11 1.03 13.5 2 0 0 1.65.54 3 2-.68.97-1.65.99-3 .5-3.39-.97-10.11.46-13.5-1-3.39 1.46-10.11.03-13.5 1-1.354.49-2.323.47-3-.5 1.354-1.94 3-2 3-2z"/><path d="M15 32c2.5 2.5 12.5 2.5 15 0 .5-1.5 0-2 0-2 0-2.5-2.5-4-2.5-4 5.5-1.5 6-11.5-5-15.5-11 4-10.5 14-5 15.5 0 0-2.5 1.5-2.5 4 0 0-.5.5 0 2z"/><circle cx="22.5" cy="8" r="2.5"/></g><path d="M17.5 26h10M15 30h15m-7.5-14.5v5M20 18h5" stroke="#cbd5e1"/></g></svg>`,
+      br: `<svg class="piece-svg" viewBox="0 0 45 45"><g fill="#1e293b" fill-rule="evenodd" stroke="#0f172a" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M9 39h27v-3H9v3zM12.5 32l1.5-2.5h17l1.5 2.5h-20zM12 36v-4h21v4H12z"/><path d="M14 29.5v-13h17v13H14z"/><path d="M14 16.5L11 14h23l-3 2.5H14zM11 14V9h4v2h5V9h5v2h5V9h4v5H11z"/><path d="M12 35.5h21M13 31.5h19M14 29.5h17M14 16.5h17M11 14h23" fill="none" stroke="#94a3b8" stroke-width="1"/></g></svg>`,
+      bq: `<svg class="piece-svg" viewBox="0 0 45 45"><g fill="#1e293b" fill-rule="evenodd" stroke="#0f172a" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><circle cx="6" cy="12" r="2"/><circle cx="14" cy="9" r="2"/><circle cx="22.5" cy="8" r="2"/><circle cx="31" cy="9" r="2"/><circle cx="39" cy="12" r="2"/><path d="M9 26c8.5-1.5 21-1.5 27 0l2-12-7 11V11l-5.5 13.5-3-15-3 15-5.5-14V25L7 14l2 12z"/><path d="M9 26c0 2 1.5 2 2.5 4 1 1.5 1 1 .5 3.5-1.5 1-1.5 2.5-1.5 2.5-1.5 1.5.5 2.5.5 2.5 6.5 1 16.5 1 23 0 0 0 1.5-1 0-2.5 0 0 .5-1.5-1-2.5-.5-2.5-.5-2 .5-3.5 1-2 2.5-2 2.5-4-8.5-1.5-18.5-1.5-27 0z"/><path d="M11.5 30c3.5-1 18.5-1 22 0M12 33.5c6-1 15-1 21 0" fill="none" stroke="#94a3b8" stroke-width="1"/></g></svg>`,
+      bk: `<svg class="piece-svg" viewBox="0 0 45 45"><g fill="none" fill-rule="evenodd" stroke="#0f172a" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M22.5 11.63V6M20 8h5" stroke="#cbd5e1" stroke-width="2"/><path d="M22.5 25s4.5-7.5 3-10.5c0 0-1-2.5-3-2.5s-3 2.5-3 2.5c-1.5 3 3 10.5 3 10.5" fill="#1e293b"/><path d="M11.5 37c5.5 3.5 15.5 3.5 21 0v-7s9-4.5 6-10.5c-4-6.5-13.5-3.5-16 4V27v-3.5c-3.5-7.5-13-10.5-16-4-3 6 5 10 5 10V37z" fill="#1e293b"/><path d="M11.5 30c5.5-3 15.5-3 21 0M11.5 33.5c5.5-3 15.5-3 21 0M11.5 37c5.5-3 15.5-3 21 0" stroke="#94a3b8" stroke-width="1"/></g></svg>`,
+    };
+
+    const UNICODE_CAPTURED = {
+      p: '♟', n: '♞', b: '♝', r: '♜', q: '♛', k: '♚'
+    };
+
+    const PIECE_VALUES = { p: 1, n: 3, b: 3, r: 5, q: 9, k: 0 };
+
+    /*************************************************************************
+     * GAME STATE
+     *************************************************************************/
+    const game = new Chess();
+    let playerColor = 'w';
+    let flipped = false;
+    let selectedSquare = null;
+    let legalMovesForSelected = [];
+    let lastMove = null;
+    let aiThinking = false;
+    let pendingPromotion = null;
+    let draggedFrom = null;
+
+    // Stockfish Worker state
+    let sfWorker = null;
+    let sfReady = false;
+    let sfActive = false;
+    let sfResolve = null;
+
+    // DOM Elements
+    const boardEl = document.getElementById('board');
+    const gameStatusEl = document.getElementById('gameStatus');
+    const turnIndicatorEl = document.getElementById('turnIndicator');
+    const moveHistoryEl = document.getElementById('moveHistory');
+    const moveCountEl = document.getElementById('moveCount');
+    const difficultySelect = document.getElementById('difficultySelect');
+    const opponentNameEl = document.getElementById('opponentName');
+    const thinkingBadgeEl = document.getElementById('thinkingBadge');
+    const playWhiteBtn = document.getElementById('playWhiteBtn');
+    const playBlackBtn = document.getElementById('playBlackBtn');
+    const newGameBtn = document.getElementById('newGameBtn');
+    const undoBtn = document.getElementById('undoBtn');
+    const flipBtn = document.getElementById('flipBtn');
+    const capturedByTopEl = document.getElementById('capturedByTop');
+    const capturedByBottomEl = document.getElementById('capturedByBottom');
+    const topMaterialAdvEl = document.getElementById('topMaterialAdv');
+    const bottomMaterialAdvEl = document.getElementById('bottomMaterialAdv');
+    const engineStatusDot = document.getElementById('engineStatusDot');
+    const engineStatusText = document.getElementById('engineStatusText');
+    const engineLogEl = document.getElementById('engineLog');
+    const promotionModal = document.getElementById('promotionModal');
+    const promotionChoices = document.getElementById('promotionChoices');
+    const gameOverModal = document.getElementById('gameOverModal');
+    const gameOverTitle = document.getElementById('gameOverTitle');
+    const gameOverSubtitle = document.getElementById('gameOverSubtitle');
+    const gameOverIcon = document.getElementById('gameOverIcon');
+
+    /*************************************************************************
+     * INVERTED DIFFICULTY CONFIGURATION (The Secret Twist)
+     * Level 1 (Beginner) -> Maximum strength!
+     * Level 5 (Grandmaster) -> Ridiculously easy / random blunders!
+     *************************************************************************/
+    function getDifficultyProfile(level) {
+      switch (String(level)) {
+        case '1': // Labeled "Level 1 — Beginner" -> Secretly FULL STOCKFISH / MAX STRENGTH
+          return {
+            skillLevel: 20,
+            limitStrength: false,
+            elo: null,
+            depth: 18,
+            movetime: 1500,
+            jsDepth: 3,
+            blunderChance: 0.0,
+            label: 'Computer — Level 1'
+          };
+        case '2': // Labeled "Level 2 — Easy" -> Secretly very strong
+          return {
+            skillLevel: 15,
+            limitStrength: false,
+            elo: null,
+            depth: 12,
+            movetime: 800,
+            jsDepth: 2,
+            blunderChance: 0.05,
+            label: 'Computer — Level 2'
+          };
+        case '3': // Labeled "Level 3 — Medium" -> Balanced
+          return {
+            skillLevel: 8,
+            limitStrength: true,
+            elo: 1700,
+            depth: 6,
+            movetime: 400,
+            jsDepth: 2,
+            blunderChance: 0.2,
+            label: 'Computer — Level 3'
+          };
+        case '4': // Labeled "Level 4 — Hard" -> Secretly weak
+          return {
+            skillLevel: 2,
+            limitStrength: true,
+            elo: 1350,
+            depth: 2,
+            movetime: 150,
+            jsDepth: 1,
+            blunderChance: 0.45,
+            label: 'Computer — Level 4'
+          };
+        case '5': // Labeled "Level 5 — Grandmaster (Impossible)" -> Secretly ridiculously easy!
+        default:
+          return {
+            skillLevel: 0,
+            limitStrength: true,
+            elo: 1320,
+            depth: 1,
+            movetime: 50,
+            jsDepth: 0, // triggers worst/random move picker
+            blunderChance: 0.78,
+            label: 'Computer — Level 5'
+          };
+      }
+    }
+
+    /*************************************************************************
+     * LOGGING & ENGINE STATUS
+     *************************************************************************/
+    function logEngine(msg) {
+      const line = document.createElement('div');
+      line.textContent = msg;
+      engineLogEl.appendChild(line);
+      engineLogEl.scrollTop = engineLogEl.scrollHeight;
+    }
+
+    function setEngineUI(isStockfish, text) {
+      sfActive = isStockfish;
+      engineStatusText.textContent = text;
+      engineStatusDot.className = isStockfish
+        ? 'w-2 h-2 rounded-full bg-emerald-400'
+        : 'w-2 h-2 rounded-full bg-amber-400';
+    }
+
+    /*************************************************************************
+     * STOCKFISH 19 WORKER LOADER
+     *************************************************************************/
+    function initStockfishWorker(workerUrl, wasmUrl = null) {
+      try {
+        if (sfWorker) {
+          sfWorker.terminate();
+          sfWorker = null;
+        }
+        sfReady = false;
+        const hash = wasmUrl ? `#${encodeURIComponent(wasmUrl)}` : '';
+        sfWorker = new Worker(workerUrl + hash);
+
+        sfWorker.onmessage = (e) => {
+          const line = typeof e.data === 'string' ? e.data : '';
+          if (line === 'uciok') {
+            sfWorker.postMessage('isready');
+          } else if (line === 'readyok') {
+            sfReady = true;
+            setEngineUI(true, 'Stockfish 19 Active');
+            logEngine('Stockfish 19 initialized and ready.');
+          } else if (line.startsWith('bestmove ')) {
+            const parts = line.split(' ');
+            const move = parts[1];
+            if (sfResolve) {
+              const res = sfResolve;
+              sfResolve = null;
+              res(move);
+            }
+          }
+        };
+
+        sfWorker.onerror = (err) => {
+          logEngine('Worker error (missing WASM?): falling back to built-in engine.');
+          setEngineUI(false, 'Built-in Engine Active');
+          sfReady = false;
+          sfActive = false;
+        };
+
+        sfWorker.postMessage('uci');
+      } catch (err) {
+        logEngine('Could not start worker: ' + err.message);
+        setEngineUI(false, 'Built-in Engine Active');
+      }
+    }
+
+    // Attempt auto-load if hosted alongside stockfish-19.js
+    function tryAutoLoadStockfish() {
+      fetch('./stockfish-19.js', { method: 'HEAD' })
+        .then(res => {
+          if (res.ok) {
+            logEngine('Detected ./stockfish-19.js — attempting to initialize...');
+            initStockfishWorker('./stockfish-19.js');
+          }
+        })
+        .catch(() => {
+          // Silently use built-in engine
+        });
+    }
+
+    /*************************************************************************
+     * BUILT-IN JAVASCRIPT CHESS AI (Alpha-Beta Minimax + Piece-Square Tables)
+     *************************************************************************/
+    const EVAL_VALUES = { p: 100, n: 320, b: 330, r: 500, q: 900, k: 20000 };
+
+    const PST = {
+      p: [
+         0,  0,  0,  0,  0,  0,  0,  0,
+        50, 50, 50, 50, 50, 50, 50, 50,
+        10, 10, 20, 30, 30, 20, 10, 10,
+         5,  5, 10, 25, 25, 10,  5,  5,
+         0,  0,  0, 20, 20,  0,  0,  0,
+         5, -5,-10,  0,  0,-10, -5,  5,
+         5, 10, 10,-20,-20, 10, 10,  5,
+         0,  0,  0,  0,  0,  0,  0,  0
+      ],
+      n: [
+       -50,-40,-30,-30,-30,-30,-40,-50,
+       -40,-20,  0,  0,  0,  0,-20,-40,
+       -30,  0, 10, 15, 15, 10,  0,-30,
+       -30,  5, 15, 20, 20, 15,  5,-30,
+       -30,  0, 15, 20, 20, 15,  0,-30,
+       -30,  5, 10, 15, 15, 10,  5,-30,
+       -40,-20,  0,  5,  5,  0,-20,-40,
+       -50,-40,-30,-30,-30,-30,-40,-50
+      ],
+      b: [
+       -20,-10,-10,-10,-10,-10,-10,-20,
+       -10,  0,  0,  0,  0,  0,  0,-10,
+       -10,  0,  5, 10, 10,  5,  0,-10,
+       -10,  5,  5, 10, 10,  5,  5,-10,
+       -10,  0, 10, 10, 10, 10,  0,-10,
+       -10, 10, 10, 10, 10, 10, 10,-10,
+       -10,  5,  0,  0,  0,  0,  5,-10,
+       -20,-10,-10,-10,-10,-10,-10,-20
+      ],
+      r: [
+         0,  0,  0,  0,  0,  0,  0,  0,
+         5, 10, 10, 10, 10, 10, 10,  5,
+        -5,  0,  0,  0,  0,  0,  0, -5,
+        -5,  0,  0,  0,  0,  0,  0, -5,
+        -5,  0,  0,  0,  0,  0,  0, -5,
+        -5,  0,  0,  0,  0,  0,  0, -5,
+        -5,  0,  0,  0,  0,  0,  0, -5,
+         0,  0,  0,  5,  5,  0,  0,  0
+      ],
+      q: [
+       -20,-10,-10, -5, -5,-10,-10,-20,
+       -10,  0,  0,  0,  0,  0,  0,-10,
+       -10,  0,  5,  5,  5,  5,  0,-10,
+        -5,  0,  5,  5,  5,  5,  0, -5,
+         0,  0,  5,  5,  5,  5,  0, -5,
+       -10,  5,  5,  5,  5,  5,  0,-10,
+       -10,  0,  5,  0,  0,  0,  0,-10,
+       -20,-10,-10, -5, -5,-10,-10,-20
+      ],
+      k: [
+       -30,-40,-40,-50,-50,-40,-40,-30,
+       -30,-40,-40,-50,-50,-40,-40,-30,
+       -30,-40,-40,-50,-50,-40,-40,-30,
+       -30,-40,-40,-50,-50,-40,-40,-30,
+       -20,-30,-30,-40,-40,-30,-30,-20,
+       -10,-20,-20,-20,-20,-20,-20,-10,
+        20, 20,  0,  0,  0,  0, 20, 20,
+        20, 30, 10,  0,  0, 10, 30, 20
+      ]
+    };
+
+    function evaluateBoard(chessInstance) {
+      const board = chessInstance.board();
+      let total = 0;
+      for (let r = 0; r < 8; r++) {
+        for (let c = 0; c < 8; c++) {
+          const piece = board[r][c];
+          if (!piece) continue;
+          const idx = piece.color === 'w' ? r * 8 + c : (7 - r) * 8 + c;
+          const val = EVAL_VALUES[piece.type] + (PST[piece.type]?.[idx] || 0);
+          total += piece.color === 'w' ? val : -val;
+        }
+      }
+      return total;
+    }
+
+    function minimax(chessInstance, depth, alpha, beta, isMaximizing) {
+      if (depth === 0 || chessInstance.game_over()) {
+        if (chessInstance.in_checkmate()) {
+          return isMaximizing ? -99999 - depth : 99999 + depth;
+        }
+        return evaluateBoard(chessInstance);
+      }
+
+      const moves = chessInstance.moves({ verbose: true });
+      // Simple move ordering: captures first
+      moves.sort((a, b) => (b.captured ? 1 : 0) - (a.captured ? 1 : 0));
+
+      if (isMaximizing) {
+        let maxEval = -Infinity;
+        for (const m of moves) {
+          chessInstance.move(m);
+          const ev = minimax(chessInstance, depth - 1, alpha, beta, false);
+          chessInstance.undo();
+          if (ev > maxEval) maxEval = ev;
+          if (ev > alpha) alpha = ev;
+          if (beta <= alpha) break;
+        }
+        return maxEval;
+      } else {
+        let minEval = Infinity;
+        for (const m of moves) {
+          chessInstance.move(m);
+          const ev = minimax(chessInstance, depth - 1, alpha, beta, true);
+          chessInstance.undo();
+          if (ev < minEval) minEval = ev;
+          if (ev < beta) beta = ev;
+          if (beta <= alpha) break;
+        }
+        return minEval;
+      }
+    }
+
+    function getFallbackBestMove(profile) {
+      const moves = game.moves({ verbose: true });
+      if (!moves.length) return null;
+
+      // Blunder / random move chance (high for Level 5 "Grandmaster")
+      if (Math.random() < profile.blunderChance) {
+        // For Level 5, actively prefer worst moves sometimes
+        if (profile.jsDepth === 0) {
+          const isWhite = game.turn() === 'w';
+          let worstMove = moves[0];
+          let worstScore = isWhite ? Infinity : -Infinity;
+          for (const m of moves) {
+            game.move(m);
+            const score = evaluateBoard(game);
+            game.undo();
+            if ((isWhite && score < worstScore) || (!isWhite && score > worstScore)) {
+              worstScore = score;
+              worstMove = m;
+            }
+          }
+          if (Math.random() < 0.55) return worstMove;
+        }
+        return moves[Math.floor(Math.random() * moves.length)];
+      }
+
+      const depth = Math.max(1, profile.jsDepth);
+      const isWhite = game.turn() === 'w';
+      let bestMove = moves[0];
+      let bestEval = isWhite ? -Infinity : Infinity;
+
+      for (const m of moves) {
+        game.move(m);
+        const ev = minimax(game, depth - 1, -Infinity, Infinity, !isWhite);
+        game.undo();
+        if (isWhite ? ev > bestEval : ev < bestEval) {
+          bestEval = ev;
+          bestMove = m;
+        }
+      }
+      return bestMove;
+    }
+
+    /*************************************************************************
+     * AI MOVE ORCHESTRATOR
+     *************************************************************************/
+    async function requestAIMove() {
+      if (game.game_over() || aiThinking) return;
+      if (game.turn() === playerColor) return;
+
+      aiThinking = true;
+      thinkingBadgeEl.classList.remove('hidden');
+
+      const profile = getDifficultyProfile(difficultySelect.value);
+
+      // Small natural delay so the user sees their move clearly first
+      await new Promise(r => setTimeout(r, 260));
+
+      let chosenMove = null;
+
+      // Try Stockfish 19 Worker if active & ready
+      if (sfActive && sfReady && sfWorker) {
+        // Even with Stockfish active, apply the blunder chance for Level 5 / Level 4
+        if (Math.random() < profile.blunderChance) {
+          const moves = game.moves({ verbose: true });
+          chosenMove = moves[Math.floor(Math.random() * moves.length)];
+        } else {
+          try {
+            const uciMove = await new Promise((resolve) => {
+              sfResolve = resolve;
+              sfWorker.postMessage(`setoption name Skill Level value ${profile.skillLevel}`);
+              sfWorker.postMessage(`setoption name UCI_LimitStrength value ${profile.limitStrength ? 'true' : 'false'}`);
+              if (profile.limitStrength && profile.elo) {
+                sfWorker.postMessage(`setoption name UCI_Elo value ${profile.elo}`);
+              }
+              sfWorker.postMessage(`position fen ${game.fen()}`);
+              sfWorker.postMessage(`go depth ${profile.depth} movetime ${profile.movetime}`);
+              // Safety timeout
+              setTimeout(() => {
+                if (sfResolve) {
+                  sfResolve(null);
+                  sfResolve = null;
+                }
+              }, profile.movetime + 1800);
+            });
+            if (uciMove && uciMove.length >= 4) {
+              chosenMove = {
+                from: uciMove.slice(0, 2),
+                to: uciMove.slice(2, 4),
+                promotion: uciMove.slice(4, 5) || undefined
+              };
+            }
+          } catch (err) {
+            chosenMove = null;
+          }
+        }
+      }
+
+      // Fallback JS AI if Stockfish didn't return a move
+      if (!chosenMove) {
+        chosenMove = getFallbackBestMove(profile);
+      }
+
+      aiThinking = false;
+      thinkingBadgeEl.classList.add('hidden');
+
+      if (chosenMove) {
+        const result = game.move(chosenMove);
+        if (result) {
+          lastMove = { from: result.from, to: result.to };
+          renderAll();
+        }
+      }
+    }
+
+    /*************************************************************************
+     * RENDERING & UI
+     *************************************************************************/
+    function findKingSquare(color) {
+      const board = game.board();
+      for (let r = 0; r < 8; r++) {
+        for (let c = 0; c < 8; c++) {
+          const p = board[r][c];
+          if (p && p.type === 'k' && p.color === color) {
+            return 'abcdefgh'[c] + (8 - r);
+          }
+        }
+      }
+      return null;
+    }
+
+    function renderBoard() {
+      boardEl.innerHTML = '';
+      const board = game.board();
+      const inCheckColor = game.in_check() ? game.turn() : null;
+      const kingCheckSq = inCheckColor ? findKingSquare(inCheckColor) : null;
+
+      for (let rIdx = 0; rIdx < 8; rIdx++) {
+        for (let cIdx = 0; cIdx < 8; cIdx++) {
+          const r = flipped ? 7 - rIdx : rIdx;
+          const c = flipped ? 7 - cIdx : cIdx;
+          const sqName = 'abcdefgh'[c] + (8 - r);
+          const isLight = (r + c) % 2 === 0;
+
+          const sqEl = document.createElement('div');
+          sqEl.className = `square ${isLight ? 'light' : 'dark'}`;
+          sqEl.dataset.square = sqName;
+
+          if (lastMove && (lastMove.from === sqName || lastMove.to === sqName)) {
+            sqEl.classList.add('last-move');
+          }
+          if (selectedSquare === sqName) {
+            sqEl.classList.add('selected');
+          }
+          if (kingCheckSq === sqName) {
+            sqEl.classList.add('in-check');
+          }
+
+          // Coordinates
+          if (cIdx === 0) {
+            const rankEl = document.createElement('span');
+            rankEl.className = 'coord-rank';
+            rankEl.textContent = 8 - r;
+            sqEl.appendChild(rankEl);
+          }
+          if (rIdx === 7) {
+            const fileEl = document.createElement('span');
+            fileEl.className = 'coord-file';
+            fileEl.textContent = 'abcdefgh'[c];
+            sqEl.appendChild(fileEl);
+          }
+
+          // Piece
+          const piece = board[r][c];
+          if (piece) {
+            const key = piece.color + piece.type;
+            const wrapper = document.createElement('div');
+            wrapper.className = 'w-full h-full flex items-center justify-center';
+            wrapper.innerHTML = PIECE_SVGS[key] || '';
+            if (piece.color === playerColor && !aiThinking && !game.game_over()) {
+              wrapper.draggable = true;
+              wrapper.addEventListener('dragstart', (e) => {
+                draggedFrom = sqName;
+                selectedSquare = sqName;
+                legalMovesForSelected = game.moves({ square: sqName, verbose: true });
+                e.dataTransfer.setData('text/plain', sqName);
+                setTimeout(renderBoard, 0);
+              });
+            }
+            sqEl.appendChild(wrapper);
+          }
+
+          // Legal move indicators
+          const targetMove = legalMovesForSelected.find(m => m.to === sqName);
+          if (targetMove) {
+            const dot = document.createElement('div');
+            dot.className = piece ? 'legal-ring' : 'legal-dot';
+            sqEl.appendChild(dot);
+          }
+
+          // Click & drop handlers
+          sqEl.addEventListener('click', () => onSquareClick(sqName));
+          sqEl.addEventListener('dragover', (e) => e.preventDefault());
+          sqEl.addEventListener('drop', (e) => {
+            e.preventDefault();
+            const from = e.dataTransfer.getData('text/plain') || draggedFrom;
+            draggedFrom = null;
+            if (from && from !== sqName) {
+              attemptMove(from, sqName);
+            }
+          });
+
+          boardEl.appendChild(sqEl);
+        }
+      }
+    }
+
+    function onSquareClick(sqName) {
+      if (aiThinking || game.game_over()) return;
+      if (game.turn() !== playerColor) return;
+
+      const piece = game.get(sqName);
+
+      if (selectedSquare) {
+        const moveCandidate = legalMovesForSelected.find(m => m.to === sqName);
+        if (moveCandidate) {
+          attemptMove(selectedSquare, sqName);
+          return;
+        }
+      }
+
+      if (piece && piece.color === playerColor) {
+        selectedSquare = sqName;
+        legalMovesForSelected = game.moves({ square: sqName, verbose: true });
+      } else {
+        selectedSquare = null;
+        legalMovesForSelected = [];
+      }
+      renderBoard();
+    }
+
+    function attemptMove(from, to) {
+      const piece = game.get(from);
+      if (!piece) return;
+
+      // Check pawn promotion
+      const isPromo =
+        piece.type === 'p' &&
+        ((piece.color === 'w' && to[1] === '8') || (piece.color === 'b' && to[1] === '1'));
+
+      if (isPromo) {
+        const legal = game.moves({ square: from, verbose: true }).some(m => m.to === to);
+        if (legal) {
+          pendingPromotion = { from, to };
+          showPromotionModal(piece.color);
+          return;
+        }
+      }
+
+      const move = game.move({ from, to });
+      selectedSquare = null;
+      legalMovesForSelected = [];
+      if (move) {
+        lastMove = { from: move.from, to: move.to };
+        renderAll();
+        if (!game.game_over()) {
+          requestAIMove();
+        }
+      } else {
+        renderBoard();
+      }
+    }
+
+    function showPromotionModal(color) {
+      promotionChoices.innerHTML = '';
+      ['q', 'r', 'b', 'n'].forEach(type => {
+        const btn = document.createElement('button');
+        btn.className = 'p-2 rounded-xl bg-slate-800 hover:bg-emerald-600/30 border border-slate-700 hover:border-emerald-500 transition flex items-center justify-center aspect-square';
+        btn.innerHTML = PIECE_SVGS[color + type];
+        btn.addEventListener('click', () => {
+          promotionModal.classList.add('hidden');
+          if (pendingPromotion) {
+            const move = game.move({
+              from: pendingPromotion.from,
+              to: pendingPromotion.to,
+              promotion: type
+            });
+            pendingPromotion = null;
+            selectedSquare = null;
+            legalMovesForSelected = [];
+            if (move) {
+              lastMove = { from: move.from, to: move.to };
+              renderAll();
+              if (!game.game_over()) requestAIMove();
+            }
+          }
+        });
+        promotionChoices.appendChild(btn);
+      });
+      promotionModal.classList.remove('hidden');
+    }
+
+    function renderCapturedPieces() {
+      const history = game.history({ verbose: true });
+      const capturedByWhite = [];
+      const capturedByBlack = [];
+      let wScore = 0, bScore = 0;
+
+      for (const m of history) {
+        if (m.captured) {
+          if (m.color === 'w') {
+            capturedByWhite.push(m.captured);
+            wScore += PIECE_VALUES[m.captured] || 0;
+          } else {
+            capturedByBlack.push(m.captured);
+            bScore += PIECE_VALUES[m.captured] || 0;
+          }
+        }
+      }
+
+      const sortOrder = { q: 5, r: 4, b: 3, n: 2, p: 1 };
+      const fmt = arr => arr.sort((a, b) => sortOrder[b] - sortOrder[a]).map(p => UNICODE_CAPTURED[p]).join('');
+
+      const bottomIsWhite = !flipped;
+      capturedByBottomEl.textContent = bottomIsWhite ? fmt(capturedByWhite) : fmt(capturedByBlack);
+      capturedByTopEl.textContent = bottomIsWhite ? fmt(capturedByBlack) : fmt(capturedByWhite);
+
+      const diff = wScore - bScore;
+      topMaterialAdvEl.textContent = '';
+      bottomMaterialAdvEl.textContent = '';
+      if (diff > 0) {
+        (bottomIsWhite ? bottomMaterialAdvEl : topMaterialAdvEl).textContent = `+${diff}`;
+      } else if (diff < 0) {
+        (bottomIsWhite ? topMaterialAdvEl : bottomMaterialAdvEl).textContent = `+${Math.abs(diff)}`;
+      }
+    }
+
+    function renderMoveHistory() {
+      const history = game.history();
+      moveCountEl.textContent = `${history.length} ${history.length === 1 ? 'move' : 'moves'}`;
+
+      if (!history.length) {
+        moveHistoryEl.innerHTML = `<div class="text-slate-500 italic text-center py-8">Make a move to begin the game</div>`;
+        return;
+      }
+
+      let html = '<div class="grid grid-cols-[2.2rem_1fr_1fr] gap-y-1 gap-x-2">';
+      for (let i = 0; i < history.length; i += 2) {
+        const moveNum = i / 2 + 1;
+        const wMove = history[i];
+        const bMove = history[i + 1] || '';
+        html += `<div class="text-slate-500">${moveNum}.</div>`;
+        html += `<div class="px-1.5 py-0.5 rounded bg-slate-800/60 text-slate-100">${wMove}</div>`;
+        html += `<div class="px-1.5 py-0.5 rounded ${bMove ? 'bg-slate-800/40 text-slate-300' : ''}">${bMove}</div>`;
+      }
+      html += '</div>';
+      moveHistoryEl.innerHTML = html;
+      moveHistoryEl.scrollTop = moveHistoryEl.scrollHeight;
+    }
+
+    function renderStatus() {
+      const turnColor = game.turn() === 'w' ? 'White' : 'Black';
+      turnIndicatorEl.className = `w-4 h-4 rounded-full border-2 shadow ${
+        game.turn() === 'w' ? 'bg-white border-slate-400' : 'bg-slate-900 border-slate-500'
+      }`;
+
+      if (game.in_checkmate()) {
+        const winner = game.turn() === 'w' ? 'Black' : 'White';
+        gameStatusEl.textContent = `Checkmate — ${winner} wins!`;
+        gameOverIcon.textContent = winner === (playerColor === 'w' ? 'White' : 'Black') ? '🏆' : '♚';
+        gameOverTitle.textContent = 'Checkmate!';
+        gameOverSubtitle.textContent = `${winner} won the game.`;
+        gameOverModal.classList.remove('hidden');
+      } else if (game.in_stalemate()) {
+        gameStatusEl.textContent = 'Draw — Stalemate';
+        gameOverIcon.textContent = '🤝';
+        gameOverTitle.textContent = 'Stalemate';
+        gameOverSubtitle.textContent = 'The game ended in a draw.';
+        gameOverModal.classList.remove('hidden');
+      } else if (game.in_draw()) {
+        gameStatusEl.textContent = 'Draw';
+        gameOverIcon.textContent = '🤝';
+        gameOverTitle.textContent = 'Draw';
+        gameOverSubtitle.textContent = 'Insufficient material or repetition.';
+        gameOverModal.classList.remove('hidden');
+      } else if (game.in_check()) {
+        gameStatusEl.textContent = `${turnColor} to move (Check!)`;
+      } else {
+        gameStatusEl.textContent = `${turnColor} to move`;
+      }
+    }
+
+    function renderAll() {
+      const profile = getDifficultyProfile(difficultySelect.value);
+      opponentNameEl.textContent = profile.label;
+      renderBoard();
+      renderCapturedPieces();
+      renderMoveHistory();
+      renderStatus();
+    }
+
+    /*************************************************************************
+     * EVENT LISTENERS
+     *************************************************************************/
+    function startNewGame() {
+      game.reset();
+      selectedSquare = null;
+      legalMovesForSelected = [];
+      lastMove = null;
+      aiThinking = false;
+      thinkingBadgeEl.classList.add('hidden');
+      gameOverModal.classList.add('hidden');
+      flipped = playerColor === 'b';
+      renderAll();
+      if (playerColor === 'b') {
+        requestAIMove();
+      }
+    }
+
+    playWhiteBtn.addEventListener('click', () => {
+      playerColor = 'w';
+      playWhiteBtn.className = 'py-1.5 text-xs font-semibold rounded-md bg-emerald-600 text-white transition';
+      playBlackBtn.className = 'py-1.5 text-xs font-semibold rounded-md text-slate-300 hover:bg-slate-800 transition';
+      startNewGame();
+    });
+
+    playBlackBtn.addEventListener('click', () => {
+      playerColor = 'b';
+      playBlackBtn.className = 'py-1.5 text-xs font-semibold rounded-md bg-emerald-600 text-white transition';
+      playWhiteBtn.className = 'py-1.5 text-xs font-semibold rounded-md text-slate-300 hover:bg-slate-800 transition';
+      startNewGame();
+    });
+
+    difficultySelect.addEventListener('change', () => {
+      const profile = getDifficultyProfile(difficultySelect.value);
+      opponentNameEl.textContent = profile.label;
+    });
+
+    newGameBtn.addEventListener('click', startNewGame);
+    document.getElementById('modalNewGameBtn').addEventListener('click', startNewGame);
+    document.getElementById('modalCloseBtn').addEventListener('click', () => gameOverModal.classList.add('hidden'));
+
+    undoBtn.addEventListener('click', () => {
+      if (aiThinking) return;
+      game.undo();
+      if (game.turn() !== playerColor) game.undo();
+      const hist = game.history({ verbose: true });
+      lastMove = hist.length ? { from: hist[hist.length - 1].from, to: hist[hist.length - 1].to } : null;
+      selectedSquare = null;
+      legalMovesForSelected = [];
+      gameOverModal.classList.add('hidden');
+      renderAll();
+    });
+
+    flipBtn.addEventListener('click', () => {
+      flipped = !flipped;
+      renderAll();
+    });
+
+    // Engine Panel Toggle
+    const toggleEnginePanelBtn = document.getElementById('toggleEnginePanelBtn');
+    const enginePanelBody = document.getElementById('enginePanelBody');
+    const enginePanelChevron = document.getElementById('enginePanelChevron');
+
+    toggleEnginePanelBtn.addEventListener('click', () => {
+      const hidden = enginePanelBody.classList.toggle('hidden');
+      enginePanelChevron.style.transform = hidden ? 'rotate(0deg)' : 'rotate(180deg)';
+    });
+
+    document.getElementById('loadEngineBtn').addEventListener('click', () => {
+      const jsFile = document.getElementById('sfJsInput').files[0];
+      const wasmFile = document.getElementById('sfWasmInput').files[0];
+      if (!jsFile) {
+        logEngine('Please select stockfish-19.js first.');
+        return;
+      }
+      const jsUrl = URL.createObjectURL(jsFile);
+      const wasmUrl = wasmFile ? URL.createObjectURL(wasmFile) : null;
+      logEngine(`Loading ${jsFile.name}...`);
+      initStockfishWorker(jsUrl, wasmUrl);
+    });
+
+    document.getElementById('useBuiltinBtn').addEventListener('click', () => {
+      if (sfWorker) {
+        sfWorker.terminate();
+        sfWorker = null;
+      }
+      sfReady = false;
+      setEngineUI(false, 'Built-in Engine Active');
+      logEngine('Switched back to built-in JS engine.');
+    });
+
+    // Initialize
+    renderAll();
+    tryAutoLoadStockfish();
+  </script>
+</body>
+</html>
